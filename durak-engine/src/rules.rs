@@ -1,4 +1,4 @@
-use crate::table::Table;
+use crate::{game::Game, table::Table};
 
 pub fn beats(attack_card: u8, defense_card: u8, trump_suit: u8) -> bool {
     let attack_suit = attack_card % 4;
@@ -18,6 +18,13 @@ pub fn attacker_allowance(table: &Table, card: u8, max_attack: u8) -> bool {
     } else {
         return false;
     }
+}
+
+pub fn allow_transfer(table: &Table, card: u8, transferable: bool, game: &Game) -> bool {
+    let match_attack_rank = (table.attack_cards[0].unwrap() / 4) == (card / 4);
+    let match_transfer_arm = (game.get_hand_len(game.find_active(game.get_defender()))) >= table.attack_cards.len() as u8;
+
+    transferable && table.defense_cards.is_empty() && match_attack_rank && match_transfer_arm
 }
 
 #[cfg(test)]

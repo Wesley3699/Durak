@@ -1,5 +1,5 @@
 use crate::{
-    deck::{Deck, DeckSize}, error::AppError::{self, InvalidCard, MoveError, NotPlaying, RuleBreaking, TableisEmpty}, game::GameState::{Playing, Setup}, rules::{attacker_allowance, beats}, table::Table,
+    deck::{Deck, DeckSize}, error::AppError::{self, InvalidCard, MoveError, NotPlaying, RuleBreaking, TableisEmpty}, game::{  GameState::{Playing, Setup}, TransferMode::Transferable, }, rules::{allow_transfer, attacker_allowance, beats}, table::Table,
 };
 
 
@@ -15,6 +15,41 @@ pub enum GameState {
     GameOver,
 }
 
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransferMode {
+    Transferable,
+    #[default]
+    ThrowIn,
+}
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThrowInType {
+    #[default]
+    Neighbors,
+    All,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchStyle {
+    #[default]
+    Fair,
+    Tricky,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndGameType {
+    #[default]
+    Classic,
+    Draw,
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GameModes{
+    pub transfer: TransferMode,
+    pub throwin: ThrowInType,
+    pub style: MatchStyle,
+    pub endgame: EndGameType,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Game {
     deck: Deck,
@@ -26,6 +61,7 @@ pub struct Game {
     table: Table,
     defender_hand_at_bout_start: u8,
     state: GameState,
+    rules: GameModes,
 }
 
 impl Player {
@@ -35,7 +71,7 @@ impl Player {
 }
 
 impl Game {
-    pub fn new(players_count: u8, size: DeckSize) -> Self {
+    pub fn new(players_count: u8, size: DeckSize, rules: GameModes) -> Self {
         assert!(players_count >= 2 && players_count <= 6);
 
         Self {
@@ -48,6 +84,7 @@ impl Game {
             table: Table::new(),
             defender_hand_at_bout_start: 0,
             state: Setup,
+            rules,
         }
     }
 
@@ -211,7 +248,13 @@ impl Game {
         Ok(())
     }
 
-    fn end_bout(&mut self, is_defended: bool) {
+    pub fn transfer(&mut self, card: u8) {
+        if allow_transfer(&self.table, card, self.get_transfer_state(), &self) {
+
+        }
+    }
+
+    pub fn end_bout(&mut self, is_defended: bool) {
         for step in 0..self.players_count {
             let chair = (self.attacker + step) % self.players_count;
             if chair != self.defender {
@@ -268,8 +311,12 @@ impl Game {
     pub fn get_players_count(&self) -> u8 {self.players_count}
     pub fn get_table(&self) -> Table {self.table}
     pub fn get_trump_card(&self) -> u8 {self.deck.get_trump_card()}
-    pub fn get_cards(&self) -> &[u8] {self.deck.get_cards()}
+    pub fn get_deck(&self) -> &[u8] {self.deck.get_cards()}
     pub fn get_deck_len(&self) -> u8 {self.deck.len}
+    pub fn get_transfer_state(&self) -> bool {self.rules.transfer == Transferable}
+    pub fn get_hand_len(&self, player: u8) -> u8 {self.players[player as usize].hand.count_ones() as u8}
+    pub fn get_attacker_hand_len(&self) -> u8 {self.players[self.get_attacker() as usize].hand.count_ones() as u8}
+    pub fn get_defender_hand_len(&self) -> u8 {self.players[self.get_defender() as usize].hand.count_ones() as u8}
 }
 
 #[cfg(test)]
@@ -280,7 +327,7 @@ mod tests {
 
     #[test]
     fn test_find_active() {
-        let mut game = Game::new(3, TwentyFour);
+        let mut game = Game::new(3, TwentyFour, GameModes::default());
 
         game.deck.len = 0;
         game.players[0].hand = 0;
@@ -293,7 +340,7 @@ mod tests {
 
     #[test]
     fn test_end_bout() {
-        let mut game = Game::new(3, TwentyFour);
+        let mut game = Game::new(3, TwentyFour, GameModes::default());
 
         game.deck.len = 0;
         game.players[0].hand = 0;
@@ -311,7 +358,7 @@ mod tests {
 
     #[test]
     fn test_pass_rotation() {
-        let mut game = Game::new(3, TwentyFour);
+        let mut game = Game::new(3, TwentyFour, GameModes::default());
 
         game.deck.len = 0;
 
@@ -334,7 +381,7 @@ mod tests {
 
     #[test]
     fn test_take_rotation() {
-        let mut game = Game::new(3, TwentyFour);
+        let mut game = Game::new(3, TwentyFour, GameModes::default());
 
         game.deck.len = 0;
 
@@ -357,7 +404,7 @@ mod tests {
 
     #[test]
     fn test_turn_init() {
-        let mut game = Game::new(3, TwentyFour);
+        let mut game = Game::new(3, TwentyFour, GameModes::default());
         game.deck.len = 0;
         game.deck.set_trump_card(2);
         game.players[0].hand = 1u64 << 30;

@@ -1,7 +1,6 @@
 [package]
-name = "durak_cli"
+name = "durak_gui"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-durak_core = { path = "../durak_core"}
