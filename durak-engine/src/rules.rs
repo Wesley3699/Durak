@@ -11,7 +11,7 @@ pub fn beats(attack_card: u8, defense_card: u8, trump_suit: u8) -> bool {
 }
 
 pub fn attacker_allowance(table: &Table, card: u8, max_attack: u8) -> bool {
-    if table.attack_cards.iter().filter(|c| c.is_some()).count() < max_attack as usize
+    if table.attack_cards.iter().flatten().count() < max_attack as usize
         && (table.is_empty() || table.match_rank(card / 4))
     {
         return true;
@@ -21,10 +21,13 @@ pub fn attacker_allowance(table: &Table, card: u8, max_attack: u8) -> bool {
 }
 
 pub fn allow_transfer(table: &Table, card: u8, transferable: bool, game: &Game) -> bool {
-    let match_attack_rank = (table.attack_cards[0].unwrap() / 4) == (card / 4);
-    let match_transfer_arm = (game.get_hand_len(game.find_active(game.get_defender()))) >= table.attack_cards.len() as u8;
+    if table.is_empty() {return false;}
 
-    transferable && table.defense_cards.is_empty() && match_attack_rank && match_transfer_arm
+    let match_attack_rank = (table.attack_cards[0].unwrap() / 4) == (card / 4);
+    let attack_cards_len = table.attack_cards.iter().flatten().count() + 1;
+    let match_transfer_arm = (game.get_hand_len(game.find_active(game.get_defender()))) >= attack_cards_len as u8;
+
+    transferable && table.defense_cards.iter().all(Option::is_none) && match_attack_rank && match_transfer_arm
 }
 
 #[cfg(test)]

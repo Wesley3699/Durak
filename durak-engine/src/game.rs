@@ -254,7 +254,7 @@ impl Game {
         }
     }
 
-    pub fn end_bout(&mut self, is_defended: bool) {
+    fn end_bout(&mut self, is_defended: bool) {
         for step in 0..self.players_count {
             let chair = (self.attacker + step) % self.players_count;
             if chair != self.defender {
