@@ -62,7 +62,7 @@ pub struct Game {
     defender_hand_at_bout_start: u8,
     state: GameState,
     rules: GameModes,
-    initial_attacker: u8,
+    initial_attacker: Option<u8>,
 }
 
 impl Player {
@@ -86,7 +86,7 @@ impl Game {
             defender_hand_at_bout_start: 0,
             state: Setup,
             rules,
-            initial_attacker: 0,
+            initial_attacker: None,
         }
     }
 
@@ -229,10 +229,11 @@ impl Game {
                 self.table.defense_cards[i] = None
             }
         }
-        if self.initial_attacker == 0 {
+
+        if self.initial_attacker.is_none() {
             self.replenish_cards(self.attacker);
         } else {
-            self.replenish_cards(self.initial_attacker);
+            self.replenish_cards(self.initial_attacker.expect("Impossible State"));
         }
         self.end_bout(false);
         Ok(())
@@ -268,10 +269,10 @@ impl Game {
             }
         }
 
-        if self.initial_attacker == 0 {
+        if self.initial_attacker.is_none() {
             self.replenish_cards(self.attacker);
         } else {
-            self.replenish_cards(self.initial_attacker);
+            self.replenish_cards(self.initial_attacker.expect("Impossible state"));
         }
 
         self.end_bout(true);
@@ -289,12 +290,13 @@ impl Game {
         }
 
         if allow_transfer(&self.table, card, self.get_transfer_state(), &self) {
-            self.initial_attacker = self.attacker;
+            self.initial_attacker = Some(self.attacker);
 
             self.shift_roles();
-            self.attack(card, self.attacker).unwrap_err();
-        } else {println!("Test")}
-        Ok(())
+            self.attack(card, self.attacker).unwrap();
+
+            return Ok(())
+        } else {return Err(RuleBreaking)}
     }
 
     fn replenish_cards(&mut self, initial_attacker: u8) {
@@ -324,7 +326,7 @@ impl Game {
             .filter(|&x| self.is_active(x))
             .count();
 
-        self.initial_attacker = 0;
+        self.initial_attacker = None;
 
         if active_players <= 1 {
             self.state = GameState::GameOver;
@@ -464,10 +466,11 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
     }
 
     #[test]
-    fn test_transfer_rotation() {
+    fn test_transfer() {
         let mut game = Game::new(3, TwentyFour, GameModes{transfer: Transferable, ..GameModes::default()});
+        game.state = Playing;
         game.deck.len = 0;
-
+        game.defender_hand_at_bout_start = 6;
         game.players[0].hand = 1;
         game.players[1].hand = 7; //first three bits enabled to have the required cards
         game.players[2].hand = 5000; // giving enough cards to allow transfer
@@ -481,5 +484,7 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
 
         assert_eq!(game.attacker, 1);
         assert_eq!(game.defender, 2);
+        assert_eq!(game.table.attack_cards[0], Some(1));
+        assert_eq!(game.table.attack_cards[1], Some(2));
     }
 }
