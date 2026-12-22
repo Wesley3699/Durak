@@ -62,6 +62,7 @@ pub struct Game {
     defender_hand_at_bout_start: u8,
     state: GameState,
     rules: GameModes,
+    initial_attacker: u8,
 }
 
 impl Player {
@@ -85,6 +86,7 @@ impl Game {
             defender_hand_at_bout_start: 0,
             state: Setup,
             rules,
+            initial_attacker: 0,
         }
     }
 
@@ -134,10 +136,15 @@ impl Game {
         self.state = Playing;
     }
 
-    pub fn attack(&mut self, card: u8) -> Result<(), AppError> {
+    pub fn attack(&mut self, card: u8, player: u8) -> Result<(), AppError> {
         if self.state != Playing {
             return Err(NotPlaying);
         }
+
+        if player != self.attacker {
+            return Err(RuleBreaking)
+        }
+
 
         if card >= 52 {return Err(InvalidCard);}
 
@@ -166,9 +173,13 @@ impl Game {
         Ok(())
     }
 
-    pub fn defend(&mut self, attack_slot: u8, card: u8) -> Result<(), AppError> {
+    pub fn defend(&mut self, attack_slot: u8, card: u8, player: u8) -> Result<(), AppError> {
         if self.state != Playing {
             return Err(NotPlaying);
+        }
+
+        if player != self.attacker {
+            return Err(RuleBreaking)
         }
 
         if card >= 52 {return Err(InvalidCard);}
@@ -196,13 +207,18 @@ impl Game {
         Ok(())
     }
 
-    pub fn take(&mut self) -> Result<(), AppError>{
+    pub fn take(&mut self, player: u8) -> Result<(), AppError>{
         if self.state != Playing {
             return Err(NotPlaying);
         }
         if self.table.is_empty() {
             return Err(TableisEmpty);
         }
+
+        if player != self.defender {
+            return Err(RuleBreaking)
+        }
+
         for i in 0..6 {
             if let Some(card) = self.table.attack_cards[i] {
                 self.pop_card_to_hand(self.defender, card);
@@ -213,12 +229,18 @@ impl Game {
                 self.table.defense_cards[i] = None
             }
         }
-
+        if self.initial_attacker == 0 {
+            self.replenish_cards(self.attacker);
+        } else {
+            self.replenish_cards(self.initial_attacker);
+        }
         self.end_bout(false);
         Ok(())
     }
 
     pub fn pass(&mut self) -> Result<(), AppError> {
+        //TODO make a check if the caller is attacker than block attack for him allow attack for players under Throwin tag
+        //Currently pass() presumes that only a defender is calling it
         if self.state != Playing {
             return Err(NotPlaying);
         }
@@ -226,6 +248,7 @@ impl Game {
         if self.table.is_empty() {
             return Err(TableisEmpty);
         }
+
         for i in 0..6 {
             if let Some(_card_attack) = self.table.attack_cards[i] {
                 if self.table.defense_cards[i].is_none() {
@@ -244,26 +267,48 @@ impl Game {
                 self.table.defense_cards[i] = None
             }
         }
+
+        if self.initial_attacker == 0 {
+            self.replenish_cards(self.attacker);
+        } else {
+            self.replenish_cards(self.initial_attacker);
+        }
+
         self.end_bout(true);
         Ok(())
     }
 
-    pub fn transfer(&mut self, card: u8) {
-        if allow_transfer(&self.table, card, self.get_transfer_state(), &self) {
-
+    pub fn transfer(&mut self, card: u8, player: u8) -> Result<(), AppError> {
+        if player != self.defender {
+            return Err(RuleBreaking)
         }
+
+        let defender_have_card = (self.players[self.defender as usize].hand & (1u64 << card)) != 0;
+        if !defender_have_card {
+            return Err(InvalidCard);
+        }
+
+        if allow_transfer(&self.table, card, self.get_transfer_state(), &self) {
+            self.initial_attacker = self.attacker;
+
+            self.shift_roles();
+            self.attack(card, self.attacker).unwrap_err();
+        } else {println!("Test")}
+        Ok(())
     }
 
-    fn end_bout(&mut self, is_defended: bool) {
+    fn replenish_cards(&mut self, initial_attacker: u8) {
         for step in 0..self.players_count {
-            let chair = (self.attacker + step) % self.players_count;
+            let chair = (initial_attacker + step) % self.players_count;
             if chair != self.defender {
                 self.draw(chair);
             }
         }
 
         self.draw(self.defender);
+    }
 
+    fn end_bout(&mut self, is_defended: bool) {
         if !is_defended {
             self.attacker = self.find_active(self.defender);
             self.defender = self.find_active(self.attacker);
@@ -278,6 +323,8 @@ impl Game {
         let active_players = (0..self.players_count)
             .filter(|&x| self.is_active(x))
             .count();
+
+        self.initial_attacker = 0;
 
         if active_players <= 1 {
             self.state = GameState::GameOver;
@@ -303,6 +350,8 @@ impl Game {
         x
     }
 
+    fn shift_roles(&mut self) {self.attacker = self.defender; self.defender = self.find_active(self.attacker)}
+
     //Getters
     pub fn get_state(&self) -> GameState {self.state}
     pub fn get_hand(&self, player: u8) -> u64 {self.players[player as usize].hand}
@@ -321,7 +370,7 @@ impl Game {
 
 #[cfg(test)]
 mod tests {
-    use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
+use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
 
     use super::*;
 
@@ -393,11 +442,10 @@ mod tests {
         game.defender = 1;
 
         game.table.attack_cards[0] = Some(1);
-        game.table.defense_cards[0] = Some(5);
 
         game.state = Playing;
 
-        game.take().unwrap();
+        game.take(game.defender).unwrap();
         assert_eq!(game.attacker, 2);
         assert_eq!(game.defender, 0);
     }
@@ -411,6 +459,26 @@ mod tests {
         game.players[1].hand = 1u64 << 6;
         game.players[2].hand = 1u64 << 10;
         game.turn_init();
+        assert_eq!(game.attacker, 1);
+        assert_eq!(game.defender, 2);
+    }
+
+    #[test]
+    fn test_transfer_rotation() {
+        let mut game = Game::new(3, TwentyFour, GameModes{transfer: Transferable, ..GameModes::default()});
+        game.deck.len = 0;
+
+        game.players[0].hand = 1;
+        game.players[1].hand = 7; //first three bits enabled to have the required cards
+        game.players[2].hand = 5000; // giving enough cards to allow transfer
+
+        game.attacker = 0;
+        game.defender = 1;
+
+        game.table.attack_cards[0] = Some(1);
+
+        game.transfer(2, game.defender).unwrap();
+
         assert_eq!(game.attacker, 1);
         assert_eq!(game.defender, 2);
     }
