@@ -178,7 +178,7 @@ impl Game {
             return Err(NotPlaying);
         }
 
-        if player != self.attacker {
+        if player != self.defender {
             return Err(RuleBreaking)
         }
 
@@ -290,9 +290,10 @@ impl Game {
         }
 
         if allow_transfer(&self.table, card, self.get_transfer_state(), &self) {
-            self.initial_attacker = Some(self.attacker);
+            self.initial_attacker.get_or_insert(self.attacker);
 
             self.shift_roles();
+            self.defender_hand_at_bout_start = self.get_defender_hand_len();
             self.attack(card, self.attacker).unwrap();
 
             return Ok(())
