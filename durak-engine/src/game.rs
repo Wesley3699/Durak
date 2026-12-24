@@ -1,5 +1,5 @@
 use crate::{
-    deck::{Deck, DeckSize}, error::AppError::{self, InvalidCard, MoveError, NotPlaying, RuleBreaking, TableisEmpty}, game::{  GameState::{Playing, Setup}, TransferMode::Transferable, }, rules::{allow_transfer, attacker_allowance, beats}, table::Table,
+    deck::{Deck, DeckSize}, error::AppError::{self, CardIsOutOfBounds, Defender, InvalidCard, MoveError, NotPlaying, RuleBreaking, TableisEmpty}, game::{  GameState::{Playing, Setup}, ThrowInType::Neighbors, TransferMode::Transferable, }, rules::{allow_transfer, attacker_allowance, beats}, table::Table,
 };
 
 
@@ -63,6 +63,8 @@ pub struct Game {
     state: GameState,
     rules: GameModes,
     initial_attacker: Option<u8>,
+    attacker_passed: bool,
+    throw_in_players: [Option<u8>; 6],
 }
 
 impl Player {
@@ -87,6 +89,9 @@ impl Game {
             state: Setup,
             rules,
             initial_attacker: None,
+            attacker_passed: false,
+            throw_in_players: [None; 6]
+
         }
     }
 
@@ -141,14 +146,19 @@ impl Game {
             return Err(NotPlaying);
         }
 
-        if player != self.attacker {
+        if player != self.attacker && self.throw_in_players.contains(&Some(player)) == false { return Err(RuleBreaking);}
+
+        if player == self.defender {
+            return Err(Defender)
+        }
+
+        if player != self.attacker && self.attacker_passed == false {
             return Err(RuleBreaking)
         }
 
+        if card >= 52 {return Err(CardIsOutOfBounds);}
 
-        if card >= 52 {return Err(InvalidCard);}
-
-        let attacker_have_card = (self.players[self.attacker as usize].hand & (1u64 << card)) != 0;
+        let attacker_have_card = (self.players[player as usize].hand & (1u64 << card)) != 0;
         if !attacker_have_card {
             return Err(InvalidCard);
         }
@@ -239,9 +249,14 @@ impl Game {
         Ok(())
     }
 
-    pub fn pass(&mut self) -> Result<(), AppError> {
+    pub fn pass(&mut self, player: u8) -> Result<(), AppError> {
         //TODO make a check if the caller is attacker than block attack for him allow attack for players under Throwin tag
         //Currently pass() presumes that only a defender is calling it
+        if player == self.attacker {
+            self.attacker_passed = true;
+            return Ok(())
+        }
+        
         if self.state != Playing {
             return Err(NotPlaying);
         }
@@ -328,6 +343,14 @@ impl Game {
             .count();
 
         self.initial_attacker = None;
+        self.throw_in_players.fill(None);
+        if self.rules.throwin == Neighbors {
+            self.throw_in_players[0] = Some(self.find_active(self.defender))
+        } else {
+            for i in 0..6 {
+                self.throw_in_players[i] = Some(i as u8)
+            }
+        }
 
         if active_players <= 1 {
             self.state = GameState::GameOver;
@@ -347,6 +370,18 @@ impl Game {
             let next_player = (chair + i) % self.players_count;
             if self.is_active(next_player) {
                 x = next_player;
+                break;
+            }
+        }
+        x
+    }
+
+    pub fn find_previous_active(&self, chair: u8) -> u8 {
+        let mut x = chair;
+        for i in 1..self.players_count {
+            let previous_player = (chair - i) % self.players_count;
+            if self.is_active(previous_player) {
+                x = previous_player;
                 break;
             }
         }
@@ -403,7 +438,7 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
         game.table.attack_cards[0] = Some(1);
         game.table.defense_cards[0] = Some(5);
         game.state = Playing;
-        game.pass().unwrap();
+        game.pass(2).unwrap();
 
         assert_eq!(game.state, GameOver)
     }
@@ -426,7 +461,7 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
 
         game.state = Playing;
 
-        game.pass().unwrap();
+        game.pass(1).unwrap();
         assert_eq!(game.attacker, 1);
         assert_eq!(game.defender, 2);
     }
@@ -487,5 +522,25 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
         assert_eq!(game.defender, 2);
         assert_eq!(game.table.attack_cards[0], Some(1));
         assert_eq!(game.table.attack_cards[1], Some(2));
+    }
+
+        #[test]
+    fn test_throwin() {
+        let mut game = Game::new(3, TwentyFour, GameModes{throwin: Neighbors, ..GameModes::default()});
+        game.state = Playing;
+        game.deck.len = 0;
+        game.defender_hand_at_bout_start = 6;
+        game.players[0].hand = 1;
+        game.players[1].hand = 7;
+        game.players[2].hand = 7;
+
+        game.attacker = 0;
+        game.defender = 1;
+        game.throw_in_players[0] = Some(2);
+        game.table.attack_cards[0] = Some(1);
+        game.attacker_passed = true;
+        game.attack(2, 2).unwrap();
+
+        assert_eq!(game.table.attack_cards[1], Some(2))
     }
 }

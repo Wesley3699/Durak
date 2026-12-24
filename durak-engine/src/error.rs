@@ -4,5 +4,7 @@ pub enum AppError {
     TableisEmpty,
     MoveError,
     InvalidCard,
+    CardIsOutOfBounds,
     RuleBreaking,
+    Defender,
 }
