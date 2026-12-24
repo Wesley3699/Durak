@@ -65,6 +65,7 @@ pub struct Game {
     initial_attacker: Option<u8>,
     attacker_passed: bool,
     throw_in_players: [Option<u8>; 6],
+    pass_counter: [Option<u8>; 6],
 }
 
 impl Player {
@@ -90,8 +91,8 @@ impl Game {
             rules,
             initial_attacker: None,
             attacker_passed: false,
-            throw_in_players: [None; 6]
-
+            throw_in_players: [None; 6],
+            pass_counter: [None; 6],
         }
     }
 
@@ -138,6 +139,16 @@ impl Game {
         self.attacker = attacker_index as u8;
         self.defender = (attacker_index as u8 + 1) % self.players_count;
         self.defender_hand_at_bout_start = 5; //five card first bout rule
+
+        if self.rules.throwin == Neighbors {
+            self.throw_in_players[0] = Some(self.find_active(self.defender))
+        } else {
+            for i in 0..6 {
+                self.throw_in_players[i] = Some(i as u8)
+            }
+        }
+
+        
         self.state = Playing;
     }
 
@@ -176,10 +187,11 @@ impl Game {
         for i in 0..max_attack as usize {
             if self.table.attack_cards[i].is_none() {
                 self.table.attack_cards[i] = Some(card);
-                self.players[self.attacker as usize].hand &= !(1u64 << card);
+                self.players[player as usize].hand &= !(1u64 << card);
                 break;
             }
         }
+        self.pass_counter[self.defender as usize] = None;
         Ok(())
     }
 
@@ -245,18 +257,14 @@ impl Game {
         } else {
             self.replenish_cards(self.initial_attacker.expect("Impossible State"));
         }
-        self.end_bout(false);
+        
+        if self.pass_counter.iter().flatten().count() >= (self.players_count - 1) as usize { self.end_bout(false); }
+
+
         Ok(())
     }
 
     pub fn pass(&mut self, player: u8) -> Result<(), AppError> {
-        //TODO make a check if the caller is attacker than block attack for him allow attack for players under Throwin tag
-        //Currently pass() presumes that only a defender is calling it
-        if player == self.attacker {
-            self.attacker_passed = true;
-            return Ok(())
-        }
-        
         if self.state != Playing {
             return Err(NotPlaying);
         }
@@ -265,33 +273,48 @@ impl Game {
             return Err(TableisEmpty);
         }
 
-        for i in 0..6 {
-            if let Some(_card_attack) = self.table.attack_cards[i] {
-                if self.table.defense_cards[i].is_none() {
-                    return Err(RuleBreaking);
+        if player == self.attacker {
+            self.attacker_passed = true;
+            self.pass_counter[player as usize] = Some(1);
+            return Ok(())
+        }
+
+        if player != self.defender {
+            self.pass_counter[player as usize] = Some(1);
+            return Ok(())
+        }
+
+        if player == self.defender {
+            self.pass_counter[player as usize] = Some(1);
+
+            for i in 0..6 {
+                if let Some(_card_attack) = self.table.attack_cards[i] {
+                    if self.table.defense_cards[i].is_none() {
+                        return Err(RuleBreaking);
+                    }
                 }
             }
-        }
 
-        for i in 0..6 {
-            if let Some(card) = self.table.attack_cards[i] {
-                self.discard |= 1u64 << card;
-                self.table.attack_cards[i] = None
+            for i in 0..6 {
+                if let Some(card) = self.table.attack_cards[i] {
+                    self.discard |= 1u64 << card;
+                    self.table.attack_cards[i] = None
+                }
+                if let Some(card) = self.table.defense_cards[i] {
+                    self.discard |= 1u64 << card;
+                    self.table.defense_cards[i] = None
+                }
             }
-            if let Some(card) = self.table.defense_cards[i] {
-                self.discard |= 1u64 << card;
-                self.table.defense_cards[i] = None
+
+            if self.initial_attacker.is_none() {
+                self.replenish_cards(self.attacker);
+            } else {
+                self.replenish_cards(self.initial_attacker.expect("Impossible state"));
             }
-        }
+            if self.pass_counter.iter().flatten().count() >= self.players_count as usize { self.end_bout(true); }
 
-        if self.initial_attacker.is_none() {
-            self.replenish_cards(self.attacker);
-        } else {
-            self.replenish_cards(self.initial_attacker.expect("Impossible state"));
-        }
-
-        self.end_bout(true);
-        Ok(())
+            return Ok(())
+        } else {return Err(RuleBreaking)}
     }
 
     pub fn transfer(&mut self, card: u8, player: u8) -> Result<(), AppError> {
@@ -308,6 +331,14 @@ impl Game {
             self.initial_attacker.get_or_insert(self.attacker);
 
             self.shift_roles();
+            if self.rules.throwin == Neighbors {
+                self.throw_in_players[0] = Some(self.find_active(self.defender))
+            } else {
+                for i in 0..6 {
+                    self.throw_in_players[i] = Some(i as u8)
+                }
+            }
+
             self.defender_hand_at_bout_start = self.get_defender_hand_len();
             self.attack(card, self.attacker).unwrap();
 
@@ -344,6 +375,7 @@ impl Game {
 
         self.initial_attacker = None;
         self.throw_in_players.fill(None);
+
         if self.rules.throwin == Neighbors {
             self.throw_in_players[0] = Some(self.find_active(self.defender))
         } else {
@@ -351,6 +383,7 @@ impl Game {
                 self.throw_in_players[i] = Some(i as u8)
             }
         }
+        self.attacker_passed = false;
 
         if active_players <= 1 {
             self.state = GameState::GameOver;
@@ -438,6 +471,8 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
         game.table.attack_cards[0] = Some(1);
         game.table.defense_cards[0] = Some(5);
         game.state = Playing;
+        game.pass_counter.fill(Some(1));
+        game.pass_counter[2] = None;
         game.pass(2).unwrap();
 
         assert_eq!(game.state, GameOver)
@@ -460,6 +495,8 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
         game.table.defense_cards[0] = Some(5);
 
         game.state = Playing;
+        game.pass_counter.fill(Some(1));
+
 
         game.pass(1).unwrap();
         assert_eq!(game.attacker, 1);
@@ -482,6 +519,7 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
         game.table.attack_cards[0] = Some(1);
 
         game.state = Playing;
+        game.pass_counter.fill(Some(1));
 
         game.take(game.defender).unwrap();
         assert_eq!(game.attacker, 2);
