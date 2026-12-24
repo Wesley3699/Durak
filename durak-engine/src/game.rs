@@ -66,6 +66,7 @@ pub struct Game {
     attacker_passed: bool,
     throw_in_players: [Option<u8>; 6],
     pass_counter: [Option<u8>; 6],
+    defender_taking: bool,
 }
 
 impl Player {
@@ -93,6 +94,7 @@ impl Game {
             attacker_passed: false,
             throw_in_players: [None; 6],
             pass_counter: [None; 6],
+            defender_taking: false,
         }
     }
 
@@ -191,7 +193,8 @@ impl Game {
                 break;
             }
         }
-        self.pass_counter[self.defender as usize] = None;
+
+        self.pass_counter.fill(None);
         Ok(())
     }
 
@@ -226,6 +229,8 @@ impl Game {
                 self.players[self.defender as usize].hand &= !(1u64 << card)
             } else {return Err(MoveError)}
         }
+
+        self.pass_counter.fill(None);
         Ok(())
     }
 
@@ -241,25 +246,8 @@ impl Game {
             return Err(RuleBreaking)
         }
 
-        for i in 0..6 {
-            if let Some(card) = self.table.attack_cards[i] {
-                self.pop_card_to_hand(self.defender, card);
-                self.table.attack_cards[i] = None
-            }
-            if let Some(card) = self.table.defense_cards[i] {
-                self.pop_card_to_hand(self.defender, card);
-                self.table.defense_cards[i] = None
-            }
-        }
-
-        if self.initial_attacker.is_none() {
-            self.replenish_cards(self.attacker);
-        } else {
-            self.replenish_cards(self.initial_attacker.expect("Impossible State"));
-        }
-        
-        if self.pass_counter.iter().flatten().count() >= (self.players_count - 1) as usize { self.end_bout(false); }
-
+        self.defender_taking = true;
+        self.pass_counter.fill(None);
 
         Ok(())
     }
@@ -273,48 +261,67 @@ impl Game {
             return Err(TableisEmpty);
         }
 
+         if player == self.defender {
+            return Err(Defender);
+        }
+
+        if player != self.attacker && !self.throw_in_players.contains(&Some(player)) {
+            return Err(RuleBreaking);
+        }
+
         if player == self.attacker {
             self.attacker_passed = true;
-            self.pass_counter[player as usize] = Some(1);
-            return Ok(())
         }
 
-        if player != self.defender {
-            self.pass_counter[player as usize] = Some(1);
-            return Ok(())
+        self.pass_counter[player as usize] = Some(1);
+        self.resolve_bout();
+
+        Ok(())
+
+    }
+
+    fn resolve_bout(&mut self) {
+        for player in 0..self.players_count {
+            let can_attack = player == self.attacker || self.throw_in_players.contains(&Some(player));
+            if can_attack && player != self.defender && self.is_active(player) && self.pass_counter[player as usize].is_none() {
+                return;
+            }
         }
 
-        if player == self.defender {
-            self.pass_counter[player as usize] = Some(1);
-
+        if !self.defender_taking {
             for i in 0..6 {
-                if let Some(_card_attack) = self.table.attack_cards[i] {
-                    if self.table.defense_cards[i].is_none() {
-                        return Err(RuleBreaking);
-                    }
+                if self.table.attack_cards[i].is_some() && self.table.defense_cards[i].is_none() {
+                    return;
                 }
             }
+        }
 
-            for i in 0..6 {
-                if let Some(card) = self.table.attack_cards[i] {
+        for i in 0..6 {
+            if let Some(card) = self.table.attack_cards[i] {
+                if self.defender_taking {
+                    self.pop_card_to_hand(self.defender, card);
+                } else {
                     self.discard |= 1u64 << card;
-                    self.table.attack_cards[i] = None
                 }
-                if let Some(card) = self.table.defense_cards[i] {
+                self.table.attack_cards[i] = None
+            }
+            if let Some(card) = self.table.defense_cards[i] {
+                if self.defender_taking {
+                    self.pop_card_to_hand(self.defender, card);
+                } else {
                     self.discard |= 1u64 << card;
-                    self.table.defense_cards[i] = None
                 }
+                self.table.defense_cards[i] = None
             }
+        }
 
-            if self.initial_attacker.is_none() {
-                self.replenish_cards(self.attacker);
-            } else {
-                self.replenish_cards(self.initial_attacker.expect("Impossible state"));
-            }
-            if self.pass_counter.iter().flatten().count() >= self.players_count as usize { self.end_bout(true); }
+        if self.initial_attacker.is_none() {
+            self.replenish_cards(self.attacker);
+        } else {
+            self.replenish_cards(self.initial_attacker.expect("Impossible State"));
+        }
 
-            return Ok(())
-        } else {return Err(RuleBreaking)}
+        self.end_bout(!self.defender_taking);
     }
 
     pub fn transfer(&mut self, card: u8, player: u8) -> Result<(), AppError> {
@@ -326,6 +333,8 @@ impl Game {
         if !defender_have_card {
             return Err(InvalidCard);
         }
+
+        if self.find_active(self.defender) == self.defender { return Err(RuleBreaking) }
 
         if allow_transfer(&self.table, card, self.get_transfer_state(), &self) {
             self.initial_attacker.get_or_insert(self.attacker);
@@ -384,6 +393,8 @@ impl Game {
             }
         }
         self.attacker_passed = false;
+        self.pass_counter.fill(None);
+        self.defender_taking = false;
 
         if active_players <= 1 {
             self.state = GameState::GameOver;
@@ -471,12 +482,11 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
         game.table.attack_cards[0] = Some(1);
         game.table.defense_cards[0] = Some(5);
         game.state = Playing;
-        game.pass_counter.fill(Some(1));
-        game.pass_counter[2] = None;
-        game.pass(2).unwrap();
+        game.pass(1).unwrap();
 
         assert_eq!(game.state, GameOver)
     }
+
 
     #[test]
     fn test_pass_rotation() {
@@ -495,10 +505,8 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
         game.table.defense_cards[0] = Some(5);
 
         game.state = Playing;
-        game.pass_counter.fill(Some(1));
 
-
-        game.pass(1).unwrap();
+        game.pass(0).unwrap();
         assert_eq!(game.attacker, 1);
         assert_eq!(game.defender, 2);
     }
@@ -519,12 +527,13 @@ use crate::{deck::DeckSize::TwentyFour, game::GameState::GameOver};
         game.table.attack_cards[0] = Some(1);
 
         game.state = Playing;
-        game.pass_counter.fill(Some(1));
 
         game.take(game.defender).unwrap();
+        game.pass(0).unwrap();
         assert_eq!(game.attacker, 2);
         assert_eq!(game.defender, 0);
     }
+
 
     #[test]
     fn test_turn_init() {
